@@ -11,7 +11,7 @@ java {
 }
 
 application {
-    mainClass.set("org.example.Main")
+    mainClass.set("ru.ipkn.Main")
 }
 
 dependencies {
