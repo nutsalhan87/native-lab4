@@ -8,16 +8,17 @@ import java.lang.foreign.Linker;
 import java.lang.foreign.MemoryLayout;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
-import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
-import java.util.WeakHashMap;
 
 public class Native {
     private final static Linker linker = Linker.nativeLinker();
     private final static SymbolLookup stdlib = linker.defaultLookup();
-    // private final static Map<SymbolLookup, Arena> libMemories = Collections.synchronizedMap(new WeakHashMap<>());
 
     private static final Map<Class<?>, ValueLayout> LAYOUTS = Map.ofEntries(
         entry(boolean.class, ValueLayout.JAVA_BOOLEAN),
@@ -38,11 +39,10 @@ public class Native {
         entry(Double.class, ValueLayout.JAVA_DOUBLE)
     );
     
-    public static Object load(String libPath, Class<?> interfaze) throws NativeException {
-        var arena = Arena.ofShared(); // TODO: надо привязать к возвращаемому объекту, иначе уже в конце этой функции память будет освобождена
+    public static <T> T load(String libPath, Class<T> interfaze) throws NativeException {
         SymbolLookup lookup;
         try {
-            lookup = SymbolLookup.libraryLookup(libPath, arena);
+            lookup = SymbolLookup.libraryLookup(libPath, Arena.ofAuto());
         } catch (IllegalArgumentException e) {
             throw new NativeException.LibNotFoundException(libPath);
         }
@@ -50,18 +50,19 @@ public class Native {
         return loadInner(lookup, interfaze);
     }
 
-    public static Object load(Class<?> interfaze) throws NativeException {
+    public static <T> T load(Class<T> interfaze) throws NativeException {
         return loadInner(stdlib, interfaze);
     }
     
-    private static Object loadInner(SymbolLookup lookup, Class<?> interfaze) throws NativeException {
+    private static <T> T loadInner(SymbolLookup lookup, Class<T> interfaze) throws NativeException {
         if (!interfaze.isInterface()) {
             throw new NativeException.ClassIsNotInterfaceException(interfaze);
         }
 
+        var methodHandles = new HashMap<Method, MethodHandle>(interfaze.getMethods().length);
         for (var method : interfaze.getMethods()) {
             var name = Optional.ofNullable(method.getAnnotation(NativeName.class))
-                .map(NativeName::name)
+                .map(NativeName::value)
                 .orElse(method.getName());
             var functionAddress = lookup.find(name)
                 .orElseThrow(() -> new NativeException.MethodNotFoundException(name));
@@ -87,8 +88,17 @@ public class Native {
             }
 
             var handle = linker.downcallHandle(functionAddress, descriptor);
+            methodHandles.put(method, handle);
         }
+
+        var invocatioHandler = new InvocationHandler() {
+            @Override
+            public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                var handle = methodHandles.get(method);
+                return handle.invokeWithArguments(args);
+            }
+        };
         
-        return new Object();
+        return (T) Proxy.newProxyInstance(interfaze.getClassLoader(), new Class[] { interfaze }, invocatioHandler);
     }
 }
