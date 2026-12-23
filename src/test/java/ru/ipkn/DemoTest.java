@@ -1,4 +1,4 @@
-package org.example;
+package ru.ipkn;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.SymbolLookup;
