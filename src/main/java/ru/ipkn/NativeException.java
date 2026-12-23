@@ -38,4 +38,10 @@ public sealed abstract class NativeException extends Exception {
             super(returnClass.getTypeName() + " return type is not supported");
         }
     }
+
+    public static final class NonAsciiStringException extends NativeException {
+        public NonAsciiStringException(String s) {
+            super("String \"" + s + "\" contains non-ASCII symbols");
+        }
+    }
 }

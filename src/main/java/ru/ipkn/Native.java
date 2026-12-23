@@ -36,7 +36,8 @@ public class Native {
         entry(float.class, ValueLayout.JAVA_FLOAT),
         entry(Float.class, ValueLayout.JAVA_FLOAT),
         entry(double.class, ValueLayout.JAVA_DOUBLE),
-        entry(Double.class, ValueLayout.JAVA_DOUBLE)
+        entry(Double.class, ValueLayout.JAVA_DOUBLE),
+        entry(String.class, ValueLayout.ADDRESS)
     );
     
     public static <T> T load(String libPath, Class<T> interfaze) throws NativeException {
@@ -81,7 +82,7 @@ public class Native {
             FunctionDescriptor descriptor;
             if (returnClass == void.class || returnClass == Void.class) {
                 descriptor = FunctionDescriptor.ofVoid(layouts);
-            } else if (LAYOUTS.containsKey(returnClass)) {
+            } else if (returnClass != String.class && LAYOUTS.containsKey(returnClass)) {
                 descriptor = FunctionDescriptor.of(LAYOUTS.get(returnClass), layouts);
             } else {
                 throw new NativeException.UnsupportedMethodReturnTypeException(returnClass);
@@ -94,8 +95,26 @@ public class Native {
         var invocatioHandler = new InvocationHandler() {
             @Override
             public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-                var handle = methodHandles.get(method);
-                return handle.invokeWithArguments(args);
+                try (var arena = Arena.ofShared()) {
+                    if (args != null) {
+                        var mappedArgs = new Object[args.length];
+                        for (int i = 0; i < args.length; i++) {
+                            if (args[i] instanceof String s) {
+                                if (s.chars().anyMatch(c -> c == 0 || c > 127)) {
+                                    throw new NativeException.NonAsciiStringException(s);
+                                }
+                                mappedArgs[i] = arena.allocateFrom(s);
+                            } else {
+                                mappedArgs[i] = args[i];
+                            }
+                            
+                        }
+                        args = mappedArgs;
+                    }
+    
+                    var handle = methodHandles.get(method);
+                    return handle.invokeWithArguments(args);
+                }
             }
         };
         
